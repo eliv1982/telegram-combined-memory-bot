@@ -1,0 +1,36 @@
+# Локальные файлы окружения
+.env
+.env.*
+!.env.example
+
+# Виртуальное окружение
+.venv/
+venv/
+env/
+
+# Кеши Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# pytest
+.pytest_cache/
+
+# Прочие кеши инструментов
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Данные бота (runtime)
+data/uploads/
+data/chroma/
+memory/
+uploads/
+
+# Сборка
+*.egg-info/
+dist/
+build/

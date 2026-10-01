@@ -30,6 +30,12 @@ jobs:
       - name: Run tests
         run: pytest -v
 
+      # Те же сценарии уже идут в pytest; отдельный шаг даёт читаемый отчёт в логе
+      # (по категориям, зазор порога) и проверяет сам запуск `python -m evals.run_golden`.
+      # Офлайн: заглушка embeddings и скриптованный LLM, ключи не нужны.
+      - name: Golden eval (offline)
+        run: python -m evals.run_golden
+
       - name: Check tests left no runtime data behind
         run: |
           git status --porcelain

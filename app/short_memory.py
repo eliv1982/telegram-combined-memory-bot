@@ -1,7 +1,6 @@
 """Короткая память: последние N сообщений диалога для каждого user_id."""
 
 from collections import deque
-from typing import Any
 
 from config import SHORT_MEMORY_MAXLEN
 

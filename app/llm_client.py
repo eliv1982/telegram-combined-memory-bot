@@ -40,16 +40,9 @@ def format_source_block(item: dict[str, Any]) -> str:
     return f"[Источник: {source.filename}, {source.locator}]\n{item.get('text', '')}"
 
 
-def format_source_context(context_items: list[dict[str, Any]] | list[str]) -> str:
+def format_source_context(context_items: list[dict[str, Any]]) -> str:
     """Собрать source-aware контекст из найденных фрагментов."""
-    if not context_items:
-        return ""
-
-    if isinstance(context_items[0], str):
-        return "\n\n".join(str(item) for item in context_items)
-
-    blocks = [format_source_block(item) for item in context_items]  # type: ignore[arg-type]
-    return "\n\n".join(blocks)
+    return "\n\n".join(format_source_block(item) for item in context_items)
 
 
 def format_history_block(history: list[dict[str, str]]) -> str:
@@ -63,7 +56,7 @@ def format_history_block(history: list[dict[str, str]]) -> str:
 
 def build_messages(
     current_question: str,
-    context_items: list[dict[str, Any]] | list[str],
+    context_items: list[dict[str, Any]],
     *,
     history: list[dict[str, str]] | tuple[dict[str, str], ...] = (),
 ) -> list[dict[str, str]]:

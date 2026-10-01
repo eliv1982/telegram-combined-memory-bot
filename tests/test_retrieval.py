@@ -37,17 +37,6 @@ def test_retrieve_context_returns_filename_and_chunk_index() -> None:
     assert items[0]["distance"] == 0.42
 
 
-def test_query_relevant_chunks_backward_compatible() -> None:
-    store = VectorStore.__new__(VectorStore)
-    store.retrieve_context = MagicMock(  # type: ignore[method-assign]
-        return_value=[
-            {"text": "фрагмент 1", "filename": "a.txt", "chunk_index": 0, "page_number": None, "distance": 0.1}
-        ]
-    )
-    texts = store.query_relevant_chunks(1, "вопрос")
-    assert texts == ["фрагмент 1"]
-
-
 def test_without_a_threshold_all_nearest_chunks_come_back() -> None:
     items = _store_with([0.5, 1.9, 2.0]).retrieve_context(1, "q")
 

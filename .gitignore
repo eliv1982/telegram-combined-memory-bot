@@ -24,11 +24,8 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Данные бота (runtime)
-data/uploads/
-data/chroma/
-memory/
-uploads/
+# Данные бота (runtime): индекс ChromaDB. Исходные файлы загрузок не сохраняются.
+data/
 
 # Сборка
 *.egg-info/

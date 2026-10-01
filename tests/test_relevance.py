@@ -103,7 +103,7 @@ def test_an_explicit_threshold_overrides_the_table(tmp_path: Path) -> None:
 def test_an_unmeasured_model_needs_a_threshold_only_when_searching(tmp_path: Path) -> None:
     store = _store(tmp_path, embed_model="unmeasured-model")
 
-    assert store.replace_document(1, "a.txt", ["Север-1 — основной канал связи."]) == 1
+    assert store.replace_document(1, "a.txt", [{"text": "Север-1 — основной канал связи."}]) == 1
     with pytest.raises(ValueError, match="unmeasured-model"):
         store.max_distance
 
@@ -116,7 +116,7 @@ async def test_the_pipeline_filters_by_the_threshold_of_the_store(tmp_path: Path
     outcomes = {}
     for max_distance in (0.0, 99.0):
         store = _store(tmp_path / str(max_distance), embed_model="stub", max_distance=max_distance)
-        store.replace_document(1, "a.txt", ["Север-1 — основной канал связи станции."])
+        store.replace_document(1, "a.txt", [{"text": "Север-1 — основной канал связи станции."}])
         reply = await answer_question(
             "Какой канал нужен?", user_id=1, history=[], store=store, llm=llm
         )

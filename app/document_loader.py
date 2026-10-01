@@ -98,12 +98,6 @@ class _Draft:
 # --- публичный вход -------------------------------------------------------------------
 
 
-def extract_text_from_file(file_path: Path) -> str:
-    """Извлечь плоский текст из TXT, PDF или DOCX (для обратной совместимости)."""
-    chunks = chunk_document(file_path, file_path.name)
-    return "\n\n".join(c["text"] for c in chunks)
-
-
 def chunk_document(file_path: Path, filename: str | None = None) -> list[DocumentChunk]:
     """Извлечь текст и разбить документ на чанки с метаданными.
 

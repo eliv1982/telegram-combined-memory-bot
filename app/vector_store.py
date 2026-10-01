@@ -48,16 +48,6 @@ class OpenAIEmbedder:
         return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
 
 
-class RetrievedChunk(dict):
-    """Результат поиска: text, filename, chunk_index, page_number, distance."""
-
-    text: str
-    filename: str
-    chunk_index: int
-    page_number: int | None
-    distance: float | None
-
-
 class VectorStore:
     """Обёртка над persistent ChromaDB для документов пользователей.
 
@@ -138,7 +128,7 @@ class VectorStore:
         self,
         user_id: int,
         filename: str,
-        chunks: list[dict[str, Any]] | list[str],
+        chunks: list[dict[str, Any]],
     ) -> int:
         """Заменить документ пользователя новой версией целиком.
 
@@ -156,30 +146,20 @@ class VectorStore:
         metadatas: list[dict[str, Any]] = []
 
         for i, chunk in enumerate(chunks):
-            if isinstance(chunk, str):
-                text = chunk
-                meta = {
-                    "user_id": user_id,
-                    "filename": filename,
-                    "chunk_index": i,
-                    "source_type": Path(filename).suffix.lstrip("."),
-                }
-            else:
-                text = chunk["text"]
-                meta = {
-                    "user_id": user_id,
-                    "filename": filename,
-                    "chunk_index": int(chunk.get("chunk_index", i)),
-                    "source_type": str(chunk.get("source_type", Path(filename).suffix.lstrip("."))),
-                }
-                page = chunk.get("page_number")
-                if page is not None:
-                    meta["page_number"] = int(page)
-                section = chunk.get("section_title")
-                if section:
-                    meta["section_title"] = str(section)[:200]
+            meta: dict[str, Any] = {
+                "user_id": user_id,
+                "filename": filename,
+                "chunk_index": int(chunk.get("chunk_index", i)),
+                "source_type": str(chunk.get("source_type", Path(filename).suffix.lstrip("."))),
+            }
+            page = chunk.get("page_number")
+            if page is not None:
+                meta["page_number"] = int(page)
+            section = chunk.get("section_title")
+            if section:
+                meta["section_title"] = str(section)[:200]
 
-            documents.append(text)
+            documents.append(chunk["text"])
             metadatas.append(meta)
 
         ids = [f"{user_id}_{filename}_{meta['chunk_index']}" for meta in metadatas]
@@ -253,10 +233,6 @@ class VectorStore:
                 }
             )
         return items
-
-    def query_relevant_chunks(self, user_id: int, query: str, top_k: int = TOP_K_CHUNKS) -> list[str]:
-        """Совместимость: вернуть только тексты найденных фрагментов."""
-        return [item["text"] for item in self.retrieve_context(user_id, query, top_k=top_k)]
 
     def has_documents(self, user_id: int) -> bool:
         """Проверить, есть ли у пользователя загруженные документы."""

@@ -12,7 +12,6 @@ from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
-UPLOADS_DIR = DATA_DIR / "uploads"
 CHROMA_DIR = DATA_DIR / "chroma"
 
 
@@ -37,12 +36,56 @@ def get_embed_model() -> str:
     return os.getenv("EMBED_MODEL", "text-embedding-3-small")
 
 
+def parse_allowed_user_ids(raw: str | None) -> frozenset[int]:
+    """Разобрать список Telegram user id через запятую, например "123456789,987654321".
+
+    Пустое или незаданное значение означает «ограничений нет» (пустое множество).
+    Любое другое значение, в котором есть что-то кроме положительных целых чисел,
+    — ошибка: опечатка не должна молча выключить защиту.
+    """
+    if raw is None or not raw.strip():
+        return frozenset()
+
+    user_ids: set[int] = set()
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        if not (item.isascii() and item.isdigit() and int(item) > 0):
+            raise ValueError(
+                "ALLOWED_USER_IDS должен содержать положительные целые Telegram user id "
+                f"через запятую, например 123456789,987654321; не распознано: {item[:30]!r}"
+            )
+        user_ids.add(int(item))
+
+    if not user_ids:
+        raise ValueError(
+            "ALLOWED_USER_IDS задан, но не содержит ни одного user id. "
+            "Чтобы не ограничивать доступ, удалите переменную или оставьте её пустой."
+        )
+    return frozenset(user_ids)
+
+
+def get_allowed_user_ids() -> frozenset[int]:
+    """Пустое множество — бот открыт для всех (поведение по умолчанию)."""
+    return parse_allowed_user_ids(os.getenv("ALLOWED_USER_IDS"))
+
+
 CHUNK_SIZE = 550
 CHUNK_OVERLAP = 90
 TOP_K_CHUNKS = 4
 SHORT_MEMORY_MAXLEN = 10
 
 SUPPORTED_EXTENSIONS = {".txt", ".pdf", ".docx"}
+
+# Лимиты загрузки. Консервативные значения для небольшого демо-бота на ключе владельца:
+# файлы с рецептами и заметками на порядки меньше. Проверяются до embeddings.
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # размер файла, который скачиваем и разбираем
+MAX_DOCX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024  # распакованное содержимое DOCX (zip-бомбы)
+MAX_PDF_PAGES = 100
+MAX_EXTRACTED_CHARS = 150_000  # извлечённый текст, примерно 100 страниц
+MAX_CHUNKS_PER_DOCUMENT = 300  # ~150 тыс. символов при размере чанка около 500
+MAX_DISPLAY_FILENAME_LENGTH = 100
 
 SYSTEM_INSTRUCTION = (
     "Ты Kitchen Helper — AI-помощник для домашней кухни.\n"

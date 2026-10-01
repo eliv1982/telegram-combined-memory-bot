@@ -222,6 +222,78 @@ async def test_main_fails_before_creating_vector_store_when_secret_missing(
     assert bot.vector_store is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("env_value", "expected"), [(None, frozenset()), ("42,7", frozenset({42, 7}))]
+)
+async def test_main_passes_the_allowlist_to_the_dispatcher(
+    monkeypatch: pytest.MonkeyPatch, env_value: str | None, expected: frozenset[int]
+) -> None:
+    _set_secrets(monkeypatch, "123:test-token", "test-key")
+    monkeypatch.setattr(bot, "vector_store", None)
+    if env_value is None:
+        monkeypatch.delenv("ALLOWED_USER_IDS", raising=False)
+    else:
+        monkeypatch.setenv("ALLOWED_USER_IDS", env_value)
+
+    dispatcher = MagicMock()
+    dispatcher.start_polling = AsyncMock(return_value=None)
+
+    with (
+        patch("bot.load_env"),
+        patch("bot.VectorStore"),
+        patch("bot.Bot"),
+        patch("bot.build_dispatcher", return_value=dispatcher) as build_dispatcher,
+    ):
+        await bot.main()
+
+    build_dispatcher.assert_called_once_with(expected)
+
+
+@pytest.mark.asyncio
+async def test_main_fails_before_creating_anything_when_allowlist_is_malformed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_secrets(monkeypatch, "123:test-token", "test-key")
+    monkeypatch.setenv("ALLOWED_USER_IDS", "42,not-a-number")
+    monkeypatch.setattr(bot, "vector_store", None)
+
+    with (
+        patch("bot.load_env"),
+        patch("bot.VectorStore") as vector_store_cls,
+        patch("bot.Bot") as bot_cls,
+    ):
+        with pytest.raises(ValueError, match="ALLOWED_USER_IDS"):
+            await bot.main()
+
+    vector_store_cls.assert_not_called()
+    bot_cls.assert_not_called()
+    assert bot.vector_store is None
+
+
+@pytest.mark.asyncio
+async def test_main_creates_the_bot_without_a_global_parse_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_secrets(monkeypatch, "123:test-token", "test-key")
+    monkeypatch.delenv("ALLOWED_USER_IDS", raising=False)
+    monkeypatch.setattr(bot, "vector_store", None)
+
+    dispatcher = MagicMock()
+    dispatcher.start_polling = AsyncMock(return_value=None)
+
+    with (
+        patch("bot.load_env"),
+        patch("bot.VectorStore"),
+        patch("bot.Bot") as bot_cls,
+        patch("bot.Dispatcher", return_value=dispatcher),
+    ):
+        await bot.main()
+
+    default = bot_cls.call_args.kwargs.get("default")
+    assert default is None or default.parse_mode is None
+
+
 def test_vector_store_disables_chroma_telemetry(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

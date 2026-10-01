@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import zipfile
 from pathlib import Path
 from typing import Iterator, TypedDict
 
@@ -14,7 +15,15 @@ from docx.table import Table
 from docx.text.paragraph import Paragraph
 from pypdf import PdfReader
 
-from config import CHUNK_OVERLAP, CHUNK_SIZE
+from app.errors import UserFacingError
+from config import (
+    CHUNK_OVERLAP,
+    CHUNK_SIZE,
+    MAX_CHUNKS_PER_DOCUMENT,
+    MAX_DOCX_UNCOMPRESSED_BYTES,
+    MAX_EXTRACTED_CHARS,
+    MAX_PDF_PAGES,
+)
 
 HEADING_RE = re.compile(r"^(#{1,6}\s+|\d+[\.\)]\s+).+")
 NUMBERED_LINE_RE = re.compile(r"^\d+[\.\)]\s+\S")
@@ -61,13 +70,27 @@ def extract_text_from_file(file_path: Path) -> str:
 
 
 def chunk_document(file_path: Path, filename: str | None = None) -> list[DocumentChunk]:
-    """Извлечь текст и разбить документ на чанки с метаданными."""
-    name = filename or file_path.name
+    """Извлечь текст и разбить документ на чанки с метаданными.
+
+    Документ сверх лимитов (страницы, текст, распакованный DOCX, число чанков)
+    отклоняется с UserFacingError — до embeddings.
+    """
+    chunks = _chunk_by_type(file_path, filename or file_path.name)
+    if len(chunks) > MAX_CHUNKS_PER_DOCUMENT:
+        raise UserFacingError(
+            f"Документ слишком большой: получилось {len(chunks)} фрагментов, "
+            f"максимум {MAX_CHUNKS_PER_DOCUMENT}. Загрузите файл поменьше."
+        )
+    return chunks
+
+
+def _chunk_by_type(file_path: Path, name: str) -> list[DocumentChunk]:
     suffix = file_path.suffix.lower()
     source_type = suffix.lstrip(".")
 
     if suffix == ".txt":
         raw = file_path.read_text(encoding="utf-8", errors="replace")
+        _check_extracted_chars(len(raw))
         sections = _sections_from_plain_text(raw)
         return _build_chunks_from_sections(
             sections, filename=name, source_type=source_type
@@ -80,6 +103,25 @@ def chunk_document(file_path: Path, filename: str | None = None) -> list[Documen
     if suffix == ".docx":
         return _chunk_docx(file_path, filename=name)
     raise ValueError(f"Неподдерживаемый формат: {suffix}")
+
+
+def _check_extracted_chars(total_chars: int) -> None:
+    if total_chars > MAX_EXTRACTED_CHARS:
+        limit = f"{MAX_EXTRACTED_CHARS:,}".replace(",", " ")
+        raise UserFacingError(
+            f"В документе слишком много текста: максимум {limit} символов. "
+            "Загрузите файл поменьше."
+        )
+
+
+def _check_docx_expansion(file_path: Path) -> None:
+    """DOCX — это zip: небольшой файл может распаковаться в гигабайты XML (zip-бомба)."""
+    with zipfile.ZipFile(file_path) as archive:
+        uncompressed = sum(info.file_size for info in archive.infolist())
+    if uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+        raise UserFacingError(
+            "Содержимое DOCX слишком большое после распаковки. Загрузите файл поменьше."
+        )
 
 
 def chunk_text(
@@ -239,8 +281,10 @@ def _sections_from_docx(file_path: Path) -> list[_Section]:
 
 def _chunk_docx(file_path: Path, *, filename: str) -> list[DocumentChunk]:
     """Разбить DOCX: FAQ — по блокам вопрос+ответ; иначе — paragraph-based."""
+    _check_docx_expansion(file_path)
     doc = Document(str(file_path))
     blocks = list(_iter_docx_blocks(doc))
+    _check_extracted_chars(sum(len(block["text"]) for block in blocks))
     sections, is_faq = _group_docx_blocks_into_sections(blocks)
 
     if not sections:
@@ -386,11 +430,18 @@ def _sections_from_plain_text(text: str) -> list[_Section]:
 def _sections_from_pdf(file_path: Path) -> list[_Section]:
     """Извлечь секции с сохранением номера страницы."""
     reader = PdfReader(str(file_path))
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise UserFacingError(
+            f"В PDF слишком много страниц: максимум {MAX_PDF_PAGES}. Загрузите файл поменьше."
+        )
     sections: list[_Section] = []
+    total_chars = 0
     for page_num, page in enumerate(reader.pages, start=1):
         page_text = (page.extract_text() or "").strip()
         if not page_text:
             continue
+        total_chars += len(page_text)
+        _check_extracted_chars(total_chars)
         page_sections = _sections_from_plain_text(page_text)
         for sec in page_sections:
             sections.append(

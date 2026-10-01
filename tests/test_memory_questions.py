@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiogram.enums import ChatType
 
 from app.question_utils import (
     answer_memory_question,
@@ -69,6 +70,7 @@ async def test_memory_question_skips_retrieve_context() -> None:
         message = MagicMock()
         message.text = "Какой был мой предыдущий вопрос?"
         message.from_user.id = 1
+        message.chat.type = ChatType.PRIVATE
         message.answer = AsyncMock(return_value=None)
 
         await handle_text_question(message)

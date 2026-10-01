@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,11 @@ from chromadb.utils import embedding_functions
 
 from config import CHROMA_DIR, TOP_K_CHUNKS, get_embed_model, get_openai_api_key
 
+logger = logging.getLogger(__name__)
+
 COLLECTION_NAME = "user_documents"
+# Имя модели embeddings хранится в metadata коллекции: векторы разных моделей несовместимы.
+EMBED_MODEL_KEY = "embed_model"
 
 
 class RetrievedChunk(dict):
@@ -27,28 +32,71 @@ class RetrievedChunk(dict):
 class VectorStore:
     """Обёртка над persistent ChromaDB для документов пользователей."""
 
-    def __init__(self, persist_directory: Path | None = None) -> None:
+    def __init__(
+        self,
+        persist_directory: Path | None = None,
+        *,
+        embedding_function: Any | None = None,
+        embed_model: str | None = None,
+    ) -> None:
+        """embedding_function и embed_model нужны тестам; по умолчанию — OpenAI из конфига."""
         self._persist_directory = str(persist_directory or CHROMA_DIR)
+        self._embed_model = embed_model or get_embed_model()
         self._client = chromadb.PersistentClient(
             path=self._persist_directory,
             settings=Settings(anonymized_telemetry=False),
         )
-        self._embedding_fn = embedding_functions.OpenAIEmbeddingFunction(
+        self._embedding_fn = embedding_function or embedding_functions.OpenAIEmbeddingFunction(
             api_key=get_openai_api_key(),
-            model_name=get_embed_model(),
+            model_name=self._embed_model,
         )
+        # metadata применяется только при создании коллекции; у существующей остаётся прежней.
         self._collection = self._client.get_or_create_collection(
             name=COLLECTION_NAME,
             embedding_function=self._embedding_fn,
+            metadata={EMBED_MODEL_KEY: self._embed_model},
         )
+        self._check_embed_model()
 
-    def add_document_chunks(
+    def _check_embed_model(self) -> None:
+        """Остановить старт, если индекс построен другой моделью embeddings.
+
+        Миграции и переиндексации нет: смена EMBED_MODEL требует нового индекса.
+        Индекс, созданный до появления этой проверки, модели не помнит — для него
+        остаётся только ошибка размерности Chroma в логе при первом запросе.
+        """
+        recorded = (self._collection.metadata or {}).get(EMBED_MODEL_KEY)
+        if recorded == self._embed_model:
+            return
+        if recorded is not None:
+            raise RuntimeError(
+                f"Индекс документов создан моделью embeddings {recorded!r}, а сейчас "
+                f"EMBED_MODEL={self._embed_model!r}: векторы разных моделей несовместимы. "
+                "Верните прежнюю модель либо удалите каталог индекса (data/chroma) "
+                "и загрузите документы заново."
+            )
+        if self._collection.count() == 0:
+            self._collection.modify(metadata={EMBED_MODEL_KEY: self._embed_model})
+        else:
+            logger.warning(
+                "Индекс создан до проверки модели embeddings, его модель неизвестна. "
+                "Если EMBED_MODEL менялась, пересоздайте индекс (data/chroma)."
+            )
+
+    def replace_document(
         self,
         user_id: int,
         filename: str,
         chunks: list[dict[str, Any]] | list[str],
     ) -> int:
-        """Сохранить чанки документа в ChromaDB."""
+        """Заменить документ пользователя новой версией целиком.
+
+        Новые чанки записываются первыми, и только потом удаляются оставшиеся от
+        прежней версии (чанки с индексами, которых в новой версии нет). Если embeddings
+        или запись упали, прежняя версия не тронута. Затрагивается только пара
+        (user_id, filename): чужие документы и другие файлы пользователя остаются.
+        Пустой список чанков ничего не заменяет и возвращает 0.
+        """
         if not chunks:
             return 0
 
@@ -84,7 +132,25 @@ class VectorStore:
 
         ids = [f"{user_id}_{filename}_{meta['chunk_index']}" for meta in metadatas]
         self._collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+
+        stale_ids = set(self._document_ids(user_id, filename)) - set(ids)
+        if stale_ids:
+            self._collection.delete(ids=sorted(stale_ids))
         return len(documents)
+
+    def delete_document(self, user_id: int, filename: str) -> int:
+        """Удалить все чанки документа пользователя; вернуть число удалённых."""
+        ids = self._document_ids(user_id, filename)
+        if ids:
+            self._collection.delete(ids=ids)
+        return len(ids)
+
+    def _document_ids(self, user_id: int, filename: str) -> list[str]:
+        result = self._collection.get(
+            where={"$and": [{"user_id": user_id}, {"filename": filename}]},
+            include=[],
+        )
+        return list(result["ids"])
 
     def retrieve_context(
         self,

@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiogram.enums import ChatType
 
 from app.short_memory import reset_store
 
@@ -50,6 +51,7 @@ async def test_current_question_not_in_history_before_prompt() -> None:
         message = MagicMock()
         message.text = "Какие ограничения есть у Kitchen Helper?"
         message.from_user.id = 1
+        message.chat.type = ChatType.PRIVATE
         message.chat.do = AsyncMock(return_value=None)
         message.answer = AsyncMock(return_value=None)
 

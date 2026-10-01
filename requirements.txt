@@ -4,4 +4,6 @@ chromadb>=0.5,<1
 python-dotenv>=1.0,<2
 pypdf>=4.0,<6
 python-docx>=1.1,<2
-pytest>=8.0,<9
+# chromadb 0.6.x вызывает posthog.capture() со старой сигнатурой; posthog>=6 её ломает
+# ("capture() takes 1 positional argument but 3 were given"). Нижняя граница — как у chromadb.
+posthog>=2.4,<6

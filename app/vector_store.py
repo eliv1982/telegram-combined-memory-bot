@@ -6,9 +6,10 @@ from pathlib import Path
 from typing import Any
 
 import chromadb
+from chromadb.config import Settings
 from chromadb.utils import embedding_functions
 
-from config import CHROMA_DIR, EMBED_MODEL, OPENAI_API_KEY, TOP_K_CHUNKS
+from config import CHROMA_DIR, TOP_K_CHUNKS, get_embed_model, get_openai_api_key
 
 COLLECTION_NAME = "user_documents"
 
@@ -28,10 +29,13 @@ class VectorStore:
 
     def __init__(self, persist_directory: Path | None = None) -> None:
         self._persist_directory = str(persist_directory or CHROMA_DIR)
-        self._client = chromadb.PersistentClient(path=self._persist_directory)
+        self._client = chromadb.PersistentClient(
+            path=self._persist_directory,
+            settings=Settings(anonymized_telemetry=False),
+        )
         self._embedding_fn = embedding_functions.OpenAIEmbeddingFunction(
-            api_key=OPENAI_API_KEY,
-            model_name=EMBED_MODEL,
+            api_key=get_openai_api_key(),
+            model_name=get_embed_model(),
         )
         self._collection = self._client.get_or_create_collection(
             name=COLLECTION_NAME,

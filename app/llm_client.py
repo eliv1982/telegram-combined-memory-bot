@@ -6,7 +6,12 @@ from typing import Any
 
 from openai import OpenAI
 
-from config import CHAT_MODEL, HISTORY_DISCLAIMER, OPENAI_API_KEY, SYSTEM_INSTRUCTION
+from config import (
+    HISTORY_DISCLAIMER,
+    SYSTEM_INSTRUCTION,
+    get_chat_model,
+    get_openai_api_key,
+)
 
 _client: OpenAI | None = None
 
@@ -14,7 +19,7 @@ _client: OpenAI | None = None
 def _get_client() -> OpenAI:
     global _client
     if _client is None:
-        _client = OpenAI(api_key=OPENAI_API_KEY)
+        _client = OpenAI(api_key=get_openai_api_key())
     return _client
 
 
@@ -94,7 +99,7 @@ def build_messages(
 def get_chat_response(messages: list[dict[str, str]]) -> str:
     """Получить ответ модели."""
     response = _get_client().chat.completions.create(
-        model=CHAT_MODEL,
+        model=get_chat_model(),
         messages=messages,  # type: ignore[arg-type]
     )
     return (response.choices[0].message.content or "").strip()

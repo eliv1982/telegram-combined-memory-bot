@@ -21,12 +21,18 @@ from app.question_utils import (
 )
 from app.short_memory import add_message, clear_history, get_history
 from app.vector_store import VectorStore
-from config import BOT_TOKEN, SUPPORTED_EXTENSIONS, UPLOADS_DIR
+from config import (
+    SUPPORTED_EXTENSIONS,
+    UPLOADS_DIR,
+    get_bot_token,
+    get_openai_api_key,
+    load_env,
+)
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-vector_store = VectorStore()
+# Создаётся в main(): импорт модуля не должен трогать ChromaDB, OpenAI и сеть.
+vector_store: VectorStore | None = None
 
 
 def _user_id(message: Message) -> int:
@@ -208,11 +214,23 @@ async def handle_text_question(message: Message) -> None:
 
 
 async def main() -> None:
-    if not BOT_TOKEN:
+    global vector_store
+
+    logging.basicConfig(level=logging.INFO)
+
+    # .env читается только здесь, до того как из окружения берутся секреты.
+    load_env()
+
+    bot_token = get_bot_token()
+    if not bot_token:
         raise RuntimeError("BOT_TOKEN не задан. Создайте файл .env по образцу .env.example")
+    if not get_openai_api_key():
+        raise RuntimeError("OPENAI_API_KEY не задан. Создайте файл .env по образцу .env.example")
+
+    vector_store = VectorStore()
 
     bot = Bot(
-        token=BOT_TOKEN,
+        token=bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dp = Dispatcher()

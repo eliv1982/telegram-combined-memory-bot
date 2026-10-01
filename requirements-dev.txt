@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8.0,<9
+pytest-asyncio>=1.0,<2
+fpdf2>=2.7,<3

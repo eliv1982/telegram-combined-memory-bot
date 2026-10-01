@@ -53,7 +53,7 @@
 | `sample_docs/kitchen_helper_recipe_rules_ru.pdf` | Правила рецептов |
 
 ```bash
-pip install fpdf2
+pip install -r requirements-dev.txt
 python scripts/generate_sample_docs.py
 ```
 
@@ -85,6 +85,8 @@ python scripts/generate_sample_docs.py
 
 ## Setup
 
+Требуется **Python 3.11+** (CI запускается на 3.11).
+
 ```bash
 cp .env.example .env
 # BOT_TOKEN, OPENAI_API_KEY
@@ -105,8 +107,11 @@ python bot.py
 ## Tests
 
 ```bash
+pip install -r requirements-dev.txt
 pytest -v
 ```
+
+Ключи OpenAI и Telegram для тестов не нужны. `requirements.txt` — зависимости бота, `requirements-dev.txt` — тесты и `scripts/generate_sample_docs.py`.
 
 ## Project structure
 

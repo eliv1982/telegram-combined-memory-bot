@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -12,29 +11,15 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.session.base import BaseSession
 from aiogram.types import File, Message
 
+from evals.embedding import LexicalEmbedding
+
 _AUTO = object()
 
 
-class HashEmbedding:
-    """Детерминированные офлайн embeddings; считает вызовы (в сеть не ходит)."""
-
-    def __init__(self, dim: int = 8) -> None:
-        self.dim = dim
-        self.calls = 0
-
-    def __call__(self, input: list[str]) -> list[list[float]]:
-        self.calls += 1
-        return [self._vector(text) for text in input]
-
-    def _vector(self, text: str) -> list[float]:
-        digest = hashlib.sha256(text.encode("utf-8")).digest()
-        return [byte / 255 for byte in digest[: self.dim]]
-
-
-class FailingEmbedding(HashEmbedding):
+class FailingEmbedding(LexicalEmbedding):
     """Падает на любом тексте с маркером — как провайдер, отклонивший запрос."""
 
-    def __init__(self, marker: str, error: Exception, dim: int = 8) -> None:
+    def __init__(self, marker: str, error: Exception, dim: int = 512) -> None:
         super().__init__(dim)
         self.marker = marker
         self.error = error
@@ -113,7 +98,7 @@ class LlmStub:
     error: Exception | None = None
     calls: list[list[dict[str, str]]] = field(default_factory=list)
 
-    def __call__(self, messages: list[dict[str, str]]) -> str:
+    async def __call__(self, messages: list[dict[str, str]]) -> str:
         self.calls.append(messages)
         if self.error is not None:
             raise self.error

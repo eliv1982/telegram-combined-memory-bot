@@ -1,5 +1,6 @@
 """Общие фикстуры: временный Chroma с офлайн embeddings и поддельный Telegram."""
 
+import asyncio
 from collections.abc import Callable
 from pathlib import Path
 
@@ -8,21 +9,31 @@ import pytest
 import bot
 from app.short_memory import reset_store
 from app.vector_store import VectorStore
-from support import FakeTelegram, HashEmbedding
+from evals.embedding import STUB_MAX_DISTANCE, LexicalEmbedding
+from support import FakeTelegram
+
+
+@pytest.fixture(scope="session")
+def golden_outcomes():
+    """Один прогон golden-набора на всю сессию: [(case, trace, failures)]."""
+    from evals.harness import run_all
+
+    return asyncio.run(run_all())
 
 
 @pytest.fixture
-def embedding() -> HashEmbedding:
-    return HashEmbedding()
+def embedding() -> LexicalEmbedding:
+    return LexicalEmbedding()
 
 
 @pytest.fixture
-def store(tmp_path: Path, embedding: HashEmbedding) -> VectorStore:
-    """Настоящий Chroma во временной папке; ключ OpenAI не нужен."""
+def store(tmp_path: Path, embedding: LexicalEmbedding) -> VectorStore:
+    """Настоящий Chroma во временной папке; ключ OpenAI не нужен, порог — у заглушки."""
     return VectorStore(
         persist_directory=tmp_path / "chroma",
         embedding_function=embedding,
         embed_model="stub-embed",
+        max_distance=STUB_MAX_DISTANCE,
     )
 
 

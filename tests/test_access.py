@@ -75,11 +75,11 @@ def _spy_on_expensive_work(store, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
 async def test_authorized_user_gets_full_service(make_telegram, store) -> None:
     telegram = make_telegram(frozenset({AUTHORIZED}))
 
-    await telegram.send_document("menu.txt", "Рецепт борща.".encode("utf-8"), user_id=AUTHORIZED)
+    await telegram.send_document("menu.txt", "Борщ варят сорок минут.".encode("utf-8"), user_id=AUTHORIZED)
     await telegram.send_text("Как варить борщ?", user_id=AUTHORIZED)
 
     assert "добавлен в базу знаний" in telegram.texts[0]
-    assert telegram.texts[1] == telegram.llm.answer
+    assert telegram.texts[1].startswith(telegram.llm.answer)
     assert len(telegram.llm.calls) == 1
     assert store.has_documents(AUTHORIZED)
 
@@ -91,7 +91,7 @@ async def test_stranger_reaches_no_parsing_embedding_retrieval_or_llm(
     telegram = make_telegram(frozenset({AUTHORIZED}))
     spies = _spy_on_expensive_work(store, monkeypatch)
 
-    await telegram.send_document("menu.txt", "Рецепт борща.".encode("utf-8"), user_id=STRANGER)
+    await telegram.send_document("menu.txt", "Борщ варят сорок минут.".encode("utf-8"), user_id=STRANGER)
     await telegram.send_text("Как варить борщ?", user_id=STRANGER)
     await telegram.send_text("/start", user_id=STRANGER)
     await telegram.send_text("/clear", user_id=STRANGER)
@@ -118,9 +118,11 @@ async def test_message_without_sender_is_denied_when_allowlist_is_set(make_teleg
 async def test_without_allowlist_the_bot_stays_open(make_telegram) -> None:
     telegram = make_telegram()  # ALLOWED_USER_IDS не задан
 
+    await telegram.send_document("menu.txt", "Борщ варят сорок минут.".encode("utf-8"), user_id=STRANGER)
     await telegram.send_text("Как варить борщ?", user_id=STRANGER)
 
-    assert telegram.texts == [telegram.llm.answer]
+    assert ACCESS_DENIED_TEXT not in telegram.texts
+    assert telegram.texts[1].startswith(telegram.llm.answer)
 
 
 @pytest.mark.asyncio

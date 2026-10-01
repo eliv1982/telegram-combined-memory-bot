@@ -1,88 +1,78 @@
 """Тесты сборки промпта для LLM."""
 
+import pytest
+
 from app.llm_client import build_messages, format_source_block, format_source_context
-from config import HISTORY_DISCLAIMER, SYSTEM_INSTRUCTION
+from config import HISTORY_DISCLAIMER, NO_ANSWER_MARKER, SYSTEM_INSTRUCTION
+
+CONTEXT = [
+    {
+        "text": "Основной канал связи станции — радиоканал «Север-1».",
+        "filename": "station_handbook.pdf",
+        "chunk_index": 1,
+        "page_number": 1,
+    }
+]
+QUESTION = "Какой канал связи используется на станции?"
 
 
 def test_build_messages_contains_required_parts() -> None:
-    history = [
-        {"role": "user", "content": "Привет"},
-        {"role": "assistant", "content": "Здравствуйте"},
-    ]
-    context_items = [
-        {
-            "text": "Курица с рисом и морковью — тушение в одной сковороде.",
-            "filename": "kitchen_helper_knowledge_base_ru.txt",
-            "chunk_index": 2,
-            "page_number": None,
-        }
-    ]
-    current_question = "Что приготовить из курицы, риса и моркови?"
+    messages = build_messages(QUESTION, CONTEXT)
 
-    messages = build_messages(
-        current_question,
-        context_items,
-        history=history,
-        include_history=False,
-    )
-
-    assert messages[0]["role"] == "system"
-    assert messages[0]["content"] == SYSTEM_INSTRUCTION
-    assert "приоритет" in messages[0]["content"].lower()
-
+    assert messages[0] == {"role": "system", "content": SYSTEM_INSTRUCTION}
     last = messages[-1]
     assert last["role"] == "user"
     assert "Document context:" in last["content"]
-    assert "[Источник: kitchen_helper_knowledge_base_ru.txt" in last["content"]
-    assert "Текущий вопрос, на который нужно ответить:" in last["content"]
-    assert current_question in last["content"]
+    assert "[Источник: station_handbook.pdf, стр. 1, фрагмент 2]" in last["content"]
+    assert "Север-1" in last["content"]
+    assert f"Текущий вопрос, на который нужно ответить: {QUESTION}" in last["content"]
     assert HISTORY_DISCLAIMER not in last["content"]
 
 
-def test_build_messages_includes_history_only_when_requested() -> None:
-    history = [{"role": "user", "content": "Старый вопрос"}]
-    messages = build_messages(
-        "А если без духовки?",
-        [],
-        history=history,
-        include_history=True,
-        use_document_context=False,
-    )
+def test_no_history_message_without_history() -> None:
+    messages = build_messages(QUESTION, CONTEXT)
+
+    assert len(messages) == 2
+    assert not any("Conversation history" in m["content"] for m in messages)
+
+
+def test_history_is_included_when_the_router_passes_it() -> None:
+    history = ({"role": "user", "content": QUESTION}, {"role": "assistant", "content": "Север-1."})
+
+    messages = build_messages("А запасной?", CONTEXT, history=history)
+
     assert len(messages) == 3
-    assert "Conversation history:" in messages[1]["content"]
+    assert messages[1]["content"].startswith("Conversation history:")
     assert HISTORY_DISCLAIMER in messages[1]["content"]
-    assert "Старый вопрос" in messages[1]["content"]
-    assert "Текущий вопрос, на который нужно ответить:" in messages[-1]["content"]
+    assert QUESTION in messages[1]["content"]
+    assert messages[-1]["content"].endswith("А запасной?")  # текущий вопрос последний
 
 
-def test_build_messages_without_document_context() -> None:
-    messages = build_messages(
-        "Обычный вопрос",
-        [],
-        use_document_context=False,
-    )
-    assert messages[-1]["content"] == (
-        "Текущий вопрос, на который нужно ответить: Обычный вопрос"
-    )
-    assert "Document context" not in messages[-1]["content"]
+def test_building_a_prompt_without_found_fragments_is_refused() -> None:
+    # Без фрагментов LLM не вызывается вовсе; промпт «из общих знаний» не собирается.
+    with pytest.raises(ValueError):
+        build_messages(QUESTION, [])
 
 
-def test_format_source_block_with_page() -> None:
+def test_source_block_numbers_fragments_from_one_and_shows_the_page() -> None:
     block = format_source_block(
-        {
-            "text": "Правило одной посуды.",
-            "filename": "kitchen_helper_recipe_rules_ru.pdf",
-            "chunk_index": 1,
-            "page_number": 2,
-        }
+        {"text": "Текст.", "filename": "equipment_guide.txt", "chunk_index": 0, "page_number": None}
     )
-    assert "[Источник: kitchen_helper_recipe_rules_ru.pdf, страница 2, фрагмент 1]" in block
+    assert block.startswith("[Источник: equipment_guide.txt, фрагмент 1]")
+
+    with_page = format_source_block(CONTEXT[0])
+    assert "стр. 1" in with_page
 
 
-def test_system_prompt_requires_source_citation() -> None:
-    assert "источник" in SYSTEM_INSTRUCTION.lower()
+def test_context_joins_blocks() -> None:
+    context = format_source_context(CONTEXT + CONTEXT)
+    assert context.count("[Источник:") == 2
 
 
-def test_prompt_requires_current_question_label() -> None:
-    messages = build_messages("Новый вопрос", [])
-    assert "Текущий вопрос, на который нужно ответить: Новый вопрос" in messages[-1]["content"]
+def test_system_prompt_grounds_the_model_and_defines_the_no_answer_marker() -> None:
+    text = SYSTEM_INSTRUCTION.lower()
+    assert "только по" in text and "свои знания не используй" in text
+    assert NO_ANSWER_MARKER in SYSTEM_INSTRUCTION
+    # Источники строит приложение: модель просят их не называть.
+    assert "не называй источники" in text
+    assert "kitchen" not in text

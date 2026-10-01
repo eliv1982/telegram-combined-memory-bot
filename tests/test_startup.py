@@ -80,7 +80,9 @@ _IMPORT_PROBE = textwrap.dedent(
     import bot
     import app.document_loader
     import app.llm_client
-    import app.question_utils
+    import app.citations
+    import app.rag
+    import app.routing
     import app.short_memory
     import app.vector_store
     armed = False
@@ -149,6 +151,8 @@ def _set_secrets(monkeypatch: pytest.MonkeyPatch, token: str, api_key: str) -> N
             monkeypatch.setenv(name, value)
         else:
             monkeypatch.delenv(name, raising=False)
+    # Модель embeddings по умолчанию: main() проверяет, что для неё измерен порог релевантности.
+    monkeypatch.delenv("EMBED_MODEL", raising=False)
 
 
 @pytest.mark.asyncio
@@ -215,6 +219,27 @@ async def test_main_fails_before_creating_vector_store_when_secret_missing(
         patch("bot.Bot") as bot_cls,
     ):
         with pytest.raises(RuntimeError, match=missing):
+            await bot.main()
+
+    vector_store_cls.assert_not_called()
+    bot_cls.assert_not_called()
+    assert bot.vector_store is None
+
+
+@pytest.mark.asyncio
+async def test_main_fails_before_creating_anything_when_embed_model_has_no_measured_threshold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _set_secrets(monkeypatch, "123:test-token", "test-key")
+    monkeypatch.setenv("EMBED_MODEL", "some-unmeasured-embed-model")
+    monkeypatch.setattr(bot, "vector_store", None)
+
+    with (
+        patch("bot.load_env"),
+        patch("bot.VectorStore") as vector_store_cls,
+        patch("bot.Bot") as bot_cls,
+    ):
+        with pytest.raises(ValueError, match="some-unmeasured-embed-model"):
             await bot.main()
 
     vector_store_cls.assert_not_called()

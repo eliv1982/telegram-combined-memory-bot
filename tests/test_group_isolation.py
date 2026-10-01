@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 
+import app.rag as rag
 import bot
 from app.short_memory import get_history
 from bot import PRIVATE_ONLY_TEXT
@@ -26,15 +27,17 @@ class Spies:
             "retrieve_context": MagicMock(wraps=store.retrieve_context),
             "replace_document": MagicMock(wraps=store.replace_document),
             "get_history": MagicMock(wraps=bot.get_history),
-            "add_message": MagicMock(wraps=bot.add_message),
+            "add_message": MagicMock(wraps=rag.add_message),
             "clear_history": MagicMock(wraps=bot.clear_history),
-            "answer_memory_question": MagicMock(wraps=bot.answer_memory_question),
-            "build_messages": MagicMock(wraps=bot.build_messages),
+            "answer_memory_question": MagicMock(wraps=rag.answer_memory_question),
+            "build_messages": MagicMock(wraps=rag.build_messages),
         }
         for name in ("has_documents", "retrieve_context", "replace_document"):
             monkeypatch.setattr(store, name, self.calls[name])
-        for name in ("get_history", "add_message", "clear_history", "answer_memory_question", "build_messages"):
+        for name in ("get_history", "clear_history"):
             monkeypatch.setattr(bot, name, self.calls[name])
+        for name in ("add_message", "answer_memory_question", "build_messages"):
+            monkeypatch.setattr(rag, name, self.calls[name])
         self.embedding_calls_before = embedding.calls
         self.llm_calls_before = len(telegram.llm.calls)
         self.api_calls_before = len(telegram.session.api_calls)
@@ -52,7 +55,7 @@ async def private_session(make_telegram, store, embedding, monkeypatch: pytest.M
     """Пользователь в личном чате загрузил документ и накопил историю; затем включаются счётчики."""
     telegram = make_telegram(frozenset({USER}))
     telegram.llm.answer = PRIVATE_ANSWER
-    await telegram.send_document("borsch.txt", "Рецепт борща: свёкла, капуста.".encode("utf-8"), user_id=USER)
+    await telegram.send_document("borsch.txt", "Борщ варят сорок минут: свёкла, капуста.".encode("utf-8"), user_id=USER)
     await telegram.send_text(PRIVATE_QUESTION, user_id=USER)
     history = get_history(USER)
     assert [m["content"] for m in history] == [PRIVATE_QUESTION, PRIVATE_ANSWER]
@@ -166,7 +169,8 @@ async def test_private_question_still_uses_documents_and_llm(private_session) ->
 
     await telegram.send_text("Что в документе про борщ?", user_id=USER)
 
-    assert telegram.texts[sent_before:] == [PRIVATE_ANSWER]
+    (reply,) = telegram.texts[sent_before:]
+    assert reply.startswith(PRIVATE_ANSWER) and "borsch.txt" in reply
     assert spies.calls["retrieve_context"].call_count == 1
     assert len(telegram.llm.calls) == spies.llm_calls_before + 1
     assert len(get_history(USER)) == len(history) + 2

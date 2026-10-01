@@ -1,4 +1,4 @@
-"""Kitchen Helper — рабочий Telegram-бот с комбинированной памятью."""
+"""Telegram-бот с комбинированной памятью: ответы по документам с учётом диалога."""
 
 import asyncio
 import functools
@@ -6,7 +6,6 @@ import logging
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
 
 from aiogram import Bot, Dispatcher, F
 from aiogram.enums import ChatType, ParseMode
@@ -16,14 +15,9 @@ from aiogram.types import Message
 from app.access import AllowlistMiddleware
 from app.document_loader import DocumentChunk, chunk_document
 from app.errors import UserFacingError
-from app.llm_client import build_messages, get_chat_response
-from app.question_utils import (
-    answer_memory_question,
-    build_retrieval_query,
-    is_follow_up_question,
-    is_memory_question,
-)
-from app.short_memory import add_message, clear_history, get_history
+from app.llm_client import get_chat_response
+from app.rag import answer_question, remember
+from app.short_memory import clear_history, get_history
 from app.uploads import safe_display_filename
 from app.vector_store import VectorStore
 from config import (
@@ -31,6 +25,8 @@ from config import (
     SUPPORTED_EXTENSIONS,
     get_allowed_user_ids,
     get_bot_token,
+    get_embed_model,
+    get_max_retrieval_distance,
     get_openai_api_key,
     load_env,
 )
@@ -47,7 +43,6 @@ GENERIC_ERROR_TEXT = "Не удалось выполнить запрос из-�
 FILE_PARSE_ERROR_TEXT = (
     "Не удалось прочитать файл. Проверьте, что он не повреждён и не защищён паролем."
 )
-EMPTY_ANSWER_TEXT = "Модель не вернула ответ. Попробуйте переформулировать вопрос."
 PRIVATE_ONLY_TEXT = (
     "Документы, вопросы и память доступны только в личном чате с ботом. Напишите мне напрямую."
 )
@@ -133,37 +128,15 @@ def _parse_upload(local_path: Path, filename: str) -> list[DocumentChunk]:
         raise UserFacingError(FILE_PARSE_ERROR_TEXT) from exc
 
 
-def _log_retrieval_debug(
-    *,
-    current_question: str,
-    is_follow_up: bool,
-    retrieval_query: str,
-    context_items: list[dict[str, Any]],
-) -> None:
-    """Лог перед вызовом OpenAI."""
-    logger.info("current_question=%r", current_question)
-    logger.info("is_follow_up=%s", is_follow_up)
-    logger.info("retrieval_query=%r", retrieval_query)
-    for item in context_items:
-        logger.info(
-            "retrieved source: %s chunk=%s page=%s",
-            item.get("filename"),
-            item.get("chunk_index"),
-            item.get("page_number"),
-        )
-        preview = (item.get("text") or "")[:120]
-        logger.info("chunk preview: %r", preview)
-
-
 async def cmd_start(message: Message) -> None:
     """Приветствие и описание возможностей."""
     text = (
-        "Привет! Я <b>Kitchen Helper</b> — AI-помощник для домашней кухни. "
-        "Я могу помнить последние сообщения диалога и отвечать на вопросы "
-        "по загруженным TXT/PDF/DOCX-документам с рецептами, правилами замен "
-        "и кухонными заметками.\n\n"
-        "📄 Загрузите документы — рецепты, FAQ, правила.\n"
-        "💬 Задавайте вопросы — учту историю диалога и ваши файлы.\n\n"
+        "Привет! Я <b>бот с комбинированной памятью</b>: отвечаю на вопросы по вашим "
+        "TXT/PDF/DOCX-документам и помню ход диалога.\n\n"
+        "📄 Загрузите документы.\n"
+        "💬 Задавайте вопросы — под ответом я укажу источники: файл, страницу и фрагмент. "
+        "Короткие уточнения («А запасной?») понимаю по предыдущему вопросу, а новый "
+        "самостоятельный вопрос ищу только по его собственному тексту.\n\n"
         "Команды:\n"
         "/help — инструкция\n"
         "/clear — очистить короткую память"
@@ -174,18 +147,16 @@ async def cmd_start(message: Message) -> None:
 async def cmd_help(message: Message) -> None:
     """Краткая инструкция."""
     text = (
-        "<b>Kitchen Helper — как пользоваться</b>\n\n"
-        "1. Загрузите кухонные документы (TXT / PDF / DOCX): рецепты, FAQ, "
-        "заметки по заменам ингредиентов.\n"
-        "2. Спросите, что приготовить из продуктов, как адаптировать рецепт "
-        "без духовки или что означает правило из ваших файлов.\n"
-        "3. Уточняйте короткими фразами («А если без духовки?») — учту контекст.\n"
-        "4. Новый самостоятельный вопрос всегда получает ответ по своей теме.\n\n"
-        "<b>Примеры</b>\n"
-        "• Что приготовить из курицы, риса, моркови и лука?\n"
-        "• А если без духовки? (уточнение)\n"
-        "• Какие ограничения есть у Kitchen Helper? (новая тема)\n\n"
-        "В ответах бот указывает источник: файл и фрагмент/страницу.\n\n"
+        "<b>Как пользоваться</b>\n\n"
+        "1. Загрузите документы (TXT / PDF / DOCX).\n"
+        "2. Задайте вопрос — отвечу только по вашим документам и укажу источники.\n"
+        "3. Уточняйте короткими фразами («А запасной?», «А ночью?») — учту предыдущий вопрос.\n"
+        "4. Новый самостоятельный вопрос ищется только по своему тексту, без прошлой темы.\n"
+        "5. Если в документах ответа нет, я так и скажу.\n\n"
+        "<b>Примеры</b> (файлы из sample_docs/ — вымышленная станция «Аврора»)\n"
+        "• Какой канал связи используется на станции?\n"
+        "• А запасной? (уточнение)\n"
+        "• Как перезапустить спектрометр? (новая тема)\n\n"
         "<b>Команды</b>\n"
         "/start — о боте\n"
         "/clear — очистить короткую память\n"
@@ -228,7 +199,7 @@ async def handle_document(message: Message) -> None:
 
     # Своя папка на каждую загрузку: одновременные загрузки (в том числе разных
     # пользователей с одинаковым именем файла) не могут перезаписать друг друга.
-    with tempfile.TemporaryDirectory(prefix="kitchen_helper_", ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix="docbot_", ignore_cleanup_errors=True) as tmp:
         local_path = Path(tmp) / f"upload{suffix}"
         bot = message.bot
         file = await bot.get_file(document.file_id)
@@ -236,75 +207,44 @@ async def handle_document(message: Message) -> None:
         # file_size от Telegram необязателен, поэтому проверяем и фактический размер.
         if local_path.stat().st_size > MAX_UPLOAD_BYTES:
             raise _upload_too_large_error()
-        chunks = _parse_upload(local_path, filename)
+        # Разбор PDF/DOCX — CPU и диск: в поток, чтобы остальные пользователи не ждали.
+        chunks = await asyncio.to_thread(_parse_upload, local_path, filename)
 
     if not chunks:
         raise UserFacingError("Файл пустой или не содержит извлекаемого текста.")
 
-    count = vector_store.replace_document(user_id, filename, chunks)
-    fragment_word = "фрагмент" if count == 1 else "фрагментов"
+    # Embeddings — сетевой вызов, запись в Chroma — диск: тоже в поток.
+    count = await asyncio.to_thread(vector_store.replace_document, user_id, filename, chunks)
     await _reply(
         message,
         f"Документ «{filename}» добавлен в базу знаний.\n"
-        f"Создано {fragment_word}: {count}. "
-        f"Можно задавать вопросы по рецептам и правилам.",
+        f"Фрагментов: {count}. Можно задавать вопросы по документу.",
     )
 
 
 @_guarded
 async def handle_text_question(message: Message) -> None:
-    """Ответ на текстовый вопрос: current_question имеет приоритет."""
+    """Ответ на текстовый вопрос: маршрутизация, поиск и источники — в app.rag."""
     if not message.text:
         return
     _require_private_chat(message)
 
     user_id = _user_id(message)
-    current_question = message.text.strip()
+    question = message.text.strip()
 
-    previous_history = get_history(user_id)
+    async def show_typing() -> None:
+        await message.chat.do("typing")
 
-    if is_memory_question(current_question):
-        reply = answer_memory_question(current_question, previous_history)
-        await _reply(message, reply)
-        add_message(user_id, "user", current_question)
-        add_message(user_id, "assistant", reply)
-        return
-
-    is_follow_up = is_follow_up_question(current_question)
-    retrieval_query = build_retrieval_query(
-        current_question,
-        previous_history,
-        is_follow_up=is_follow_up,
+    reply = await answer_question(
+        question,
+        user_id=user_id,
+        history=get_history(user_id),
+        store=vector_store,
+        llm=get_chat_response,
+        before_llm=show_typing,
     )
-
-    has_docs = vector_store.has_documents(user_id)
-    context_items: list[dict[str, Any]] = []
-    if has_docs:
-        context_items = vector_store.retrieve_context(user_id, retrieval_query)
-
-    _log_retrieval_debug(
-        current_question=current_question,
-        is_follow_up=is_follow_up,
-        retrieval_query=retrieval_query,
-        context_items=context_items,
-    )
-
-    messages = build_messages(
-        current_question=current_question,
-        context_items=context_items,
-        history=previous_history,
-        include_history=is_follow_up and bool(previous_history),
-        use_document_context=has_docs and bool(context_items),
-    )
-
-    await message.chat.do("typing")
-    answer = get_chat_response(messages)
-    if not answer:
-        raise UserFacingError(EMPTY_ANSWER_TEXT)
-
-    await _reply(message, answer)
-    add_message(user_id, "user", current_question)
-    add_message(user_id, "assistant", answer)
+    await _reply(message, reply.text)
+    remember(user_id, question, reply)
 
 
 def build_dispatcher(allowed_user_ids: frozenset[int] = frozenset()) -> Dispatcher:
@@ -345,13 +285,20 @@ async def main() -> None:
             "ALLOWED_USER_IDS не задан: бот открыт для всех, расходы идут на ключ OpenAI владельца"
         )
 
+    # Модель embeddings без измеренного порога релевантности не должна доходить до первого вопроса.
+    logger.info(
+        "Порог релевантности поиска: %.2f (модель embeddings %s)",
+        get_max_retrieval_distance(),
+        get_embed_model(),
+    )
+
     vector_store = VectorStore()
 
     # Без глобального parse_mode: ответы модели и имена файлов — произвольный текст.
     bot = Bot(token=bot_token)
     dp = build_dispatcher(allowed_user_ids)
 
-    logger.info("Kitchen Helper запущен")
+    logger.info("Бот запущен")
     await dp.start_polling(bot)
 
 

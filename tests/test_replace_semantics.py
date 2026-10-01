@@ -11,7 +11,8 @@ import pytest
 from chromadb.config import Settings
 
 from app.vector_store import EMBED_MODEL_KEY, VectorStore
-from support import FailingEmbedding, HashEmbedding
+from evals.embedding import LexicalEmbedding
+from support import FailingEmbedding
 
 
 def _chunks(prefix: str, count: int) -> list[dict]:
@@ -123,10 +124,10 @@ async def test_reupload_through_the_bot_replaces_the_previous_version(
 
 
 def test_index_remembers_the_embedding_model(tmp_path: Path) -> None:
-    VectorStore(persist_directory=tmp_path, embedding_function=HashEmbedding(), embed_model="model-a")
+    VectorStore(persist_directory=tmp_path, embedding_function=LexicalEmbedding(), embed_model="model-a")
 
     reopened = VectorStore(
-        persist_directory=tmp_path, embedding_function=HashEmbedding(), embed_model="model-a"
+        persist_directory=tmp_path, embedding_function=LexicalEmbedding(), embed_model="model-a"
     )
 
     assert reopened._collection.metadata[EMBED_MODEL_KEY] == "model-a"
@@ -134,13 +135,13 @@ def test_index_remembers_the_embedding_model(tmp_path: Path) -> None:
 
 def test_opening_an_index_built_with_another_model_fails_clearly(tmp_path: Path) -> None:
     first = VectorStore(
-        persist_directory=tmp_path, embedding_function=HashEmbedding(), embed_model="model-a"
+        persist_directory=tmp_path, embedding_function=LexicalEmbedding(), embed_model="model-a"
     )
     first.replace_document(1, "menu.txt", _chunks("версия", 2))
 
     with pytest.raises(RuntimeError) as error:
         VectorStore(
-            persist_directory=tmp_path, embedding_function=HashEmbedding(), embed_model="model-b"
+            persist_directory=tmp_path, embedding_function=LexicalEmbedding(), embed_model="model-b"
         )
 
     message = str(error.value)
@@ -152,7 +153,7 @@ def _legacy_index(path: Path, *, with_documents: bool) -> None:
     """Индекс в том виде, как его создавала версия без проверки модели: без metadata."""
     # Те же Settings, что у VectorStore: Chroma не позволяет открыть один путь с разными.
     client = chromadb.PersistentClient(path=str(path), settings=Settings(anonymized_telemetry=False))
-    collection = client.get_or_create_collection("user_documents", embedding_function=HashEmbedding())
+    collection = client.get_or_create_collection("user_documents", embedding_function=LexicalEmbedding())
     if with_documents:
         collection.upsert(
             ids=["1_old.txt_0"],
@@ -168,7 +169,7 @@ def test_legacy_index_with_documents_still_opens_and_warns(
 
     with caplog.at_level(logging.WARNING, logger="app.vector_store"):
         store = VectorStore(
-            persist_directory=tmp_path, embedding_function=HashEmbedding(), embed_model="model-a"
+            persist_directory=tmp_path, embedding_function=LexicalEmbedding(), embed_model="model-a"
         )
 
     assert "модель неизвестна" in caplog.text
@@ -178,9 +179,9 @@ def test_legacy_index_with_documents_still_opens_and_warns(
 def test_empty_legacy_index_is_stamped_with_the_current_model(tmp_path: Path) -> None:
     _legacy_index(tmp_path, with_documents=False)
 
-    VectorStore(persist_directory=tmp_path, embedding_function=HashEmbedding(), embed_model="model-a")
+    VectorStore(persist_directory=tmp_path, embedding_function=LexicalEmbedding(), embed_model="model-a")
 
     with pytest.raises(RuntimeError, match="model-a"):
         VectorStore(
-            persist_directory=tmp_path, embedding_function=HashEmbedding(), embed_model="model-b"
+            persist_directory=tmp_path, embedding_function=LexicalEmbedding(), embed_model="model-b"
         )

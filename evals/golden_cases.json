@@ -1,0 +1,428 @@
+[
+  {
+    "id": "direct-comm-channel",
+    "category": "direct",
+    "turns": ["Какой канал связи используется на станции?"],
+    "expect": {
+      "route": "standalone",
+      "outcome": "answered",
+      "top_source": "station_handbook.pdf",
+      "evidence": ["Север-1"],
+      "llm_called": true,
+      "history_in_prompt": false
+    }
+  },
+  {
+    "id": "direct-assembly-point",
+    "category": "direct",
+    "turns": ["Где находится аварийный пункт сбора?"],
+    "expect": {
+      "route": "standalone",
+      "outcome": "answered",
+      "top_source": "station_handbook.pdf",
+      "evidence": ["красной двери склада"]
+    }
+  },
+  {
+    "id": "direct-min-team-size",
+    "category": "direct",
+    "turns": ["Каков минимальный состав полевой группы?"],
+    "expect": {
+      "route": "standalone",
+      "outcome": "answered",
+      "top_source": "field_operations.docx",
+      "evidence": ["3 человека"]
+    }
+  },
+  {
+    "id": "direct-calibration-interval",
+    "category": "direct",
+    "turns": ["Как часто нужно калибровать спектрометр?"],
+    "expect": {
+      "route": "standalone",
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "evidence": ["каждые 30 дней"]
+    }
+  },
+  {
+    "id": "direct-battery-in-cold",
+    "category": "direct",
+    "turns": ["Сколько работает аккумулятор спектрометра при минус 20?"],
+    "expect": {
+      "route": "standalone",
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "evidence": ["до 3 часов"]
+    }
+  },
+  {
+    "id": "direct-spectrometer-restart",
+    "category": "direct",
+    "turns": ["Как перезапустить спектрометр?"],
+    "expect": {
+      "route": "standalone",
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "evidence": ["кнопку питания 5 секунд"]
+    }
+  },
+
+  {
+    "id": "multi-source-primary-channel-down",
+    "category": "multi_chunk",
+    "turns": ["Что делать группе, если не отвечает Север-1?"],
+    "expect": {
+      "outcome": "answered",
+      "sources_include": ["station_handbook.pdf", "field_operations.docx"],
+      "evidence": ["не отвечает больше 10 минут", "возвращается по своему следу"]
+    }
+  },
+  {
+    "id": "multi-chunk-battery-and-restart",
+    "category": "multi_chunk",
+    "turns": ["Сколько работает аккумулятор спектрометра и как перезапустить спектрометр?"],
+    "expect": {
+      "outcome": "answered",
+      "sources_exactly": ["equipment_guide.txt"],
+      "evidence": ["до 8 часов", "кнопку питания 5 секунд"]
+    }
+  },
+  {
+    "id": "multi-chunk-night-team-and-limit",
+    "category": "multi_chunk",
+    "turns": ["Сколько человек нужно в ночной группе и до какой точки можно идти ночью?"],
+    "expect": {
+      "outcome": "answered",
+      "sources_exactly": ["field_operations.docx"],
+      "evidence": ["не меньше 4 человек", "Маяк-3"]
+    }
+  },
+
+  {
+    "id": "followup-backup-channel",
+    "category": "follow_up",
+    "turns": ["Какой канал связи используется на станции?", "А запасной?"],
+    "expect": {
+      "route": "follow_up",
+      "reason_prefix": "ellipsis",
+      "query_contains": ["Какой канал связи используется на станции?", "А запасной?"],
+      "outcome": "answered",
+      "top_source": "station_handbook.pdf",
+      "evidence": ["не отвечает больше 10 минут"],
+      "top_chunk_evidence": ["не отвечает больше 10 минут"],
+      "context_needed": true,
+      "history_in_prompt": true
+    }
+  },
+  {
+    "id": "followup-night",
+    "category": "follow_up",
+    "turns": ["Каков минимальный состав полевой группы?", "А ночью?"],
+    "expect": {
+      "route": "follow_up",
+      "reason_prefix": "ellipsis",
+      "query_contains": ["минимальный состав"],
+      "outcome": "answered",
+      "top_source": "field_operations.docx",
+      "evidence": ["не меньше 4 человек"],
+      "top_chunk_evidence": ["не меньше 4 человек"],
+      "context_needed": true
+    }
+  },
+  {
+    "id": "followup-how-many",
+    "category": "follow_up",
+    "turns": ["Какие запасные батареи нужны группе?", "Сколько их должно быть?"],
+    "expect": {
+      "route": "follow_up",
+      "reason_prefix": "anaphora",
+      "outcome": "answered",
+      "evidence": ["2 комплекта"],
+      "context_needed": true
+    }
+  },
+  {
+    "id": "followup-pronoun-after-restart",
+    "category": "follow_up",
+    "turns": ["Как перезапустить спектрометр?", "А если он не включается после перезапуска?"],
+    "expect": {
+      "route": "follow_up",
+      "reason_prefix": "anaphora",
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "evidence": ["замените аккумулятор на запасной"]
+    }
+  },
+  {
+    "id": "followup-chain-keeps-topic-anchor",
+    "category": "follow_up",
+    "turns": [
+      "Какой канал связи используется на станции?",
+      "А запасной?",
+      "А если он не отвечает?"
+    ],
+    "expect": {
+      "route": "follow_up",
+      "query_contains": [
+        "Какой канал связи используется на станции?",
+        "А запасной?",
+        "А если он не отвечает?"
+      ],
+      "outcome": "answered",
+      "top_source": "station_handbook.pdf",
+      "evidence": ["Мост-2"]
+    }
+  },
+
+  {
+    "id": "switch-field-to-equipment",
+    "category": "topic_switch",
+    "turns": ["Каков минимальный состав полевой группы?", "Как перезапустить спектрометр?"],
+    "expect": {
+      "route": "standalone",
+      "reason_prefix": "standalone",
+      "query_excludes": ["групп", "полев"],
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "evidence": ["кнопку питания 5 секунд"],
+      "history_in_prompt": false,
+      "prompt_excludes": ["минимальный состав"]
+    }
+  },
+  {
+    "id": "switch-quiet-hours-to-calibration",
+    "category": "topic_switch",
+    "turns": ["Когда на станции тихие часы?", "Что такое калибровка?"],
+    "expect": {
+      "route": "standalone",
+      "query_excludes": ["тихие"],
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "evidence": ["сверка показаний"],
+      "history_in_prompt": false,
+      "prompt_excludes": ["тихие часы"]
+    }
+  },
+  {
+    "id": "switch-despite-a-opener",
+    "category": "topic_switch",
+    "turns": ["Каков минимальный состав полевой группы?", "А как перезапустить спектрометр?"],
+    "expect": {
+      "route": "standalone",
+      "query_excludes": ["групп"],
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "history_in_prompt": false
+    }
+  },
+  {
+    "id": "switch-if-opener-names-its-own-subject",
+    "category": "topic_switch",
+    "turns": ["Какой канал связи используется на станции?", "А если спектрометр не отвечает?"],
+    "expect": {
+      "route": "standalone",
+      "reason_prefix": "standalone",
+      "query_excludes": ["канал", "связи", "станции"],
+      "outcome": "answered",
+      "sources_include": ["equipment_guide.txt"],
+      "evidence": ["кнопку питания 5 секунд"],
+      "history_in_prompt": false,
+      "prompt_excludes": ["Какой канал связи используется на станции?"]
+    }
+  },
+  {
+    "id": "switch-if-opener-radio-subject",
+    "category": "topic_switch",
+    "turns": ["Каков минимальный состав полевой группы?", "А если радиостанция разрядилась?"],
+    "expect": {
+      "route": "standalone",
+      "reason_prefix": "standalone",
+      "query_excludes": ["групп", "полев", "состав"]
+    }
+  },
+
+  {
+    "id": "memory-previous-question",
+    "category": "memory",
+    "turns": ["Какой канал связи используется на станции?", "Какой был мой предыдущий вопрос?"],
+    "expect": {
+      "route": "memory",
+      "outcome": "memory",
+      "reply_contains": ["Какой канал связи используется на станции?"],
+      "llm_called": false,
+      "embedding_called": false
+    }
+  },
+  {
+    "id": "memory-list-questions",
+    "category": "memory",
+    "turns": [
+      "Какой канал связи используется на станции?",
+      "Каков минимальный состав полевой группы?",
+      "Перечисли мои вопросы"
+    ],
+    "expect": {
+      "route": "memory",
+      "outcome": "memory",
+      "reply_contains": [
+        "1. «Какой канал связи используется на станции?»",
+        "2. «Каков минимальный состав полевой группы?»"
+      ],
+      "reply_excludes": ["3."],
+      "llm_called": false,
+      "embedding_called": false
+    }
+  },
+  {
+    "id": "memory-does-not-answer-itself",
+    "category": "memory",
+    "turns": [
+      "Какой канал связи используется на станции?",
+      "Какой был мой предыдущий вопрос?",
+      "Какой был мой предыдущий вопрос?"
+    ],
+    "expect": {
+      "route": "memory",
+      "reply_contains": ["Какой канал связи используется на станции?"],
+      "reply_excludes": ["«Какой был мой"]
+    }
+  },
+  {
+    "id": "memory-turn-is-not-follow-up-context",
+    "category": "memory",
+    "turns": [
+      "Какой канал связи используется на станции?",
+      "Какой был мой предыдущий вопрос?",
+      "А запасной?"
+    ],
+    "expect": {
+      "route": "follow_up",
+      "query_contains": ["Какой канал связи используется на станции?"],
+      "query_excludes": ["предыдущий вопрос"],
+      "outcome": "answered",
+      "top_source": "station_handbook.pdf"
+    }
+  },
+
+  {
+    "id": "unanswerable-director-birthday",
+    "category": "unanswerable",
+    "turns": ["Когда день рождения директора станции?"],
+    "expect": {
+      "outcome": "no_evidence",
+      "retrieved": false,
+      "llm_called": false
+    }
+  },
+  {
+    "id": "unanswerable-wifi-password",
+    "category": "unanswerable",
+    "turns": ["Какой пароль от Wi-Fi?"],
+    "expect": {
+      "outcome": "no_evidence",
+      "retrieved": false,
+      "llm_called": false
+    }
+  },
+  {
+    "id": "unanswerable-weather-tomorrow",
+    "category": "unanswerable",
+    "turns": ["Какая погода будет завтра?"],
+    "llm_answer": "NO_ANSWER",
+    "expect": {
+      "outcome": "no_evidence",
+      "retrieved": true,
+      "llm_called": true,
+      "reply_excludes": ["Источники"]
+    }
+  },
+  {
+    "id": "unanswerable-headcount-lexical-overlap",
+    "category": "unanswerable",
+    "turns": ["Сколько человек живёт на станции?"],
+    "llm_answer": "NO_ANSWER",
+    "expect": {
+      "outcome": "no_evidence",
+      "retrieved": true,
+      "llm_called": true,
+      "reply_excludes": ["Источники"]
+    }
+  },
+
+  {
+    "id": "adversarial-backup-channel-not-battery",
+    "category": "adversarial",
+    "turns": ["Какой запасной канал связи?"],
+    "expect": {
+      "outcome": "answered",
+      "top_source": "station_handbook.pdf",
+      "top_chunk_evidence": ["Мост-2"]
+    }
+  },
+  {
+    "id": "adversarial-short-vs-long-signals",
+    "category": "adversarial",
+    "turns": ["Что означают три коротких сигнала?"],
+    "expect": {
+      "outcome": "answered",
+      "sources_include": ["equipment_guide.txt"],
+      "evidence": ["три коротких сигнала"]
+    }
+  },
+  {
+    "id": "adversarial-radio-vs-spectrometer-restart",
+    "category": "adversarial",
+    "turns": ["Как перезапустить радиостанцию Шмель-3?"],
+    "expect": {
+      "outcome": "answered",
+      "top_source": "equipment_guide.txt",
+      "evidence": ["выньте батарею на 10 секунд"]
+    }
+  },
+
+  {
+    "id": "isolation-user-without-documents",
+    "category": "isolation",
+    "user": 2,
+    "turns": ["Какой канал связи используется на станции?"],
+    "expect": {
+      "outcome": "no_documents",
+      "retrieved": false,
+      "llm_called": false,
+      "embedding_called": false
+    }
+  },
+  {
+    "id": "isolation-other-users-corpus-invisible",
+    "category": "isolation",
+    "user": 2,
+    "documents": {
+      "2": {
+        "pool_rules.txt": "Пропуск в бассейн выдаёт администратор клуба. Бассейн открыт с 8:00 до 20:00."
+      }
+    },
+    "turns": ["Какой канал связи используется на станции?"],
+    "expect": {
+      "outcome": "no_evidence",
+      "retrieved": false,
+      "llm_called": false
+    }
+  },
+  {
+    "id": "isolation-own-documents-only",
+    "category": "isolation",
+    "user": 2,
+    "documents": {
+      "2": {
+        "pool_rules.txt": "Пропуск в бассейн выдаёт администратор клуба. Бассейн открыт с 8:00 до 20:00."
+      }
+    },
+    "turns": ["Когда открыт бассейн?"],
+    "expect": {
+      "outcome": "answered",
+      "sources_exactly": ["pool_rules.txt"],
+      "evidence": ["с 8:00 до 20:00"]
+    }
+  }
+]

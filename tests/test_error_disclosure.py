@@ -11,10 +11,12 @@ import pytest
 import bot
 from app.short_memory import get_history
 from app.vector_store import VectorStore
-from support import FailingEmbedding, HashEmbedding
+from evals.embedding import LexicalEmbedding
+from support import FailingEmbedding
 
 SECRET = "sk-proj-LEAKED-KEY /home/owner/.env C:\\Users\\owner\\data\\chroma Traceback"
 DOC = "Рецепт борща: свёкла, капуста, мясо.".encode("utf-8")
+QUESTION = "Какой рецепт борща?"  # находит DOC, поэтому доходит до LLM
 
 
 def _assert_no_leak(telegram, caplog: pytest.LogCaptureFixture, *, expected: str) -> None:
@@ -35,9 +37,10 @@ async def test_llm_failure_is_generic_and_logged(
     make_telegram, caplog: pytest.LogCaptureFixture
 ) -> None:
     telegram = make_telegram()
+    await _with_indexed_document(telegram)
     telegram.llm.error = RuntimeError(SECRET)
 
-    await telegram.send_text("Что приготовить?")
+    await telegram.send_text(QUESTION)
 
     _assert_no_leak(telegram, caplog, expected=bot.GENERIC_ERROR_TEXT)
     assert get_history(1) == []  # неудачный ход не попадает в историю
@@ -55,7 +58,7 @@ async def test_retrieval_failure_is_generic_and_logged(
 
     monkeypatch.setattr(store, "retrieve_context", broken)
 
-    await telegram.send_text("Что приготовить?")
+    await telegram.send_text(QUESTION)
 
     _assert_no_leak(telegram, caplog, expected=bot.GENERIC_ERROR_TEXT)
     assert telegram.llm.calls == []
@@ -66,10 +69,11 @@ async def test_failure_to_send_the_error_reply_does_not_crash_the_handler(
     make_telegram, caplog: pytest.LogCaptureFixture
 ) -> None:
     telegram = make_telegram()
+    await _with_indexed_document(telegram)
     telegram.llm.error = RuntimeError(SECRET)
     telegram.session.failures["sendMessage"] = ConnectionError("telegram unreachable")
 
-    await telegram.send_text("Что приготовить?")  # не должен бросить исключение
+    await telegram.send_text(QUESTION)  # не должен бросить исключение
 
     assert "Не удалось отправить сообщение об ошибке" in caplog.text
 
@@ -115,7 +119,7 @@ async def test_corrupt_files_get_a_stable_message_without_paths(
     await telegram.send_document(filename, b"this is not a real document")
 
     assert telegram.texts == [bot.FILE_PARSE_ERROR_TEXT]
-    assert "kitchen_helper_" not in telegram.texts[0] and "upload" not in telegram.texts[0]
+    assert "docbot_" not in telegram.texts[0] and "upload" not in telegram.texts[0]
     assert not store.has_documents(1)
 
 
@@ -146,10 +150,10 @@ async def test_index_built_with_another_embedding_dimension_gives_no_chroma_inte
     # Индекс создан 8-мерными векторами, а модель теперь выдаёт 16-мерные.
     path = tmp_path / "mismatch"
     VectorStore(
-        persist_directory=path, embedding_function=HashEmbedding(dim=8), embed_model="same-name"
+        persist_directory=path, embedding_function=LexicalEmbedding(dim=8), embed_model="same-name"
     ).replace_document(1, "old.txt", [{"text": "старый", "chunk_index": 0}])
     mismatched = VectorStore(
-        persist_directory=path, embedding_function=HashEmbedding(dim=16), embed_model="same-name"
+        persist_directory=path, embedding_function=LexicalEmbedding(dim=16), embed_model="same-name"
     )
     monkeypatch.setattr(bot, "vector_store", mismatched)
     telegram = make_telegram()

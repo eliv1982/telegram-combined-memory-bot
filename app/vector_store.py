@@ -3,20 +3,49 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
 import chromadb
 from chromadb.config import Settings
-from chromadb.utils import embedding_functions
+from openai import OpenAI
 
-from config import CHROMA_DIR, TOP_K_CHUNKS, get_embed_model, get_openai_api_key
+from config import (
+    CHROMA_DIR,
+    OPENAI_MAX_RETRIES,
+    OPENAI_TIMEOUT_SECONDS,
+    TOP_K_CHUNKS,
+    get_embed_model,
+    get_max_retrieval_distance,
+    get_openai_api_key,
+)
 
 logger = logging.getLogger(__name__)
 
 COLLECTION_NAME = "user_documents"
 # Имя модели embeddings хранится в metadata коллекции: векторы разных моделей несовместимы.
 EMBED_MODEL_KEY = "embed_model"
+
+
+class OpenAIEmbedder:
+    """Embeddings OpenAI с явными timeout и числом повторов.
+
+    Готовая embedding-функция Chroma такие настройки не принимает, и зависший запрос
+    держал бы рабочий поток бесконечно. Вызов блокирующий: бот выполняет его в потоке.
+    """
+
+    def __init__(self, api_key: str, model: str) -> None:
+        if not api_key:
+            raise ValueError("OPENAI_API_KEY не задан")
+        self._client = OpenAI(
+            api_key=api_key, timeout=OPENAI_TIMEOUT_SECONDS, max_retries=OPENAI_MAX_RETRIES
+        )
+        self._model = model
+
+    def __call__(self, input: list[str]) -> list[list[float]]:
+        response = self._client.embeddings.create(model=self._model, input=input)
+        return [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
 
 
 class RetrievedChunk(dict):
@@ -30,7 +59,12 @@ class RetrievedChunk(dict):
 
 
 class VectorStore:
-    """Обёртка над persistent ChromaDB для документов пользователей."""
+    """Обёртка над persistent ChromaDB для документов пользователей.
+
+    Методы блокирующие (диск, сеть за embeddings); бот вызывает их через asyncio.to_thread.
+    Запись сериализована замком: две одновременные загрузки одного файла иначе могли бы
+    перемешать фрагменты старой и новой версии.
+    """
 
     def __init__(
         self,
@@ -38,17 +72,22 @@ class VectorStore:
         *,
         embedding_function: Any | None = None,
         embed_model: str | None = None,
+        max_distance: float | None = None,
     ) -> None:
-        """embedding_function и embed_model нужны тестам; по умолчанию — OpenAI из конфига."""
+        """embedding_function, embed_model и max_distance нужны тестам и оценке в evals/.
+
+        По умолчанию — OpenAI и порог релевантности из конфига для настроенной модели.
+        """
         self._persist_directory = str(persist_directory or CHROMA_DIR)
         self._embed_model = embed_model or get_embed_model()
+        self._max_distance = max_distance
+        self._write_lock = threading.Lock()
         self._client = chromadb.PersistentClient(
             path=self._persist_directory,
             settings=Settings(anonymized_telemetry=False),
         )
-        self._embedding_fn = embedding_function or embedding_functions.OpenAIEmbeddingFunction(
-            api_key=get_openai_api_key(),
-            model_name=self._embed_model,
+        self._embedding_fn = embedding_function or OpenAIEmbedder(
+            get_openai_api_key(), self._embed_model
         )
         # metadata применяется только при создании коллекции; у существующей остаётся прежней.
         self._collection = self._client.get_or_create_collection(
@@ -57,6 +96,18 @@ class VectorStore:
             metadata={EMBED_MODEL_KEY: self._embed_model},
         )
         self._check_embed_model()
+
+    @property
+    def max_distance(self) -> float:
+        """Порог релевантности для модели embeddings этого индекса.
+
+        Вычисляется при обращении, а не в конструкторе: индекс, который только пишут или
+        читают без порога, модели с измеренным порогом не требует. Для модели без замера
+        — ValueError (см. config.get_max_retrieval_distance).
+        """
+        if self._max_distance is not None:
+            return self._max_distance
+        return get_max_retrieval_distance(self._embed_model)
 
     def _check_embed_model(self) -> None:
         """Остановить старт, если индекс построен другой моделью embeddings.
@@ -91,11 +142,12 @@ class VectorStore:
     ) -> int:
         """Заменить документ пользователя новой версией целиком.
 
-        Новые чанки записываются первыми, и только потом удаляются оставшиеся от
-        прежней версии (чанки с индексами, которых в новой версии нет). Если embeddings
-        или запись упали, прежняя версия не тронута. Затрагивается только пара
-        (user_id, filename): чужие документы и другие файлы пользователя остаются.
-        Пустой список чанков ничего не заменяет и возвращает 0.
+        Embeddings считаются до записи и вне замка (это сетевой вызов): если они упали,
+        прежняя версия не тронута. Затем под замком новые чанки записываются первыми,
+        и только потом удаляются оставшиеся от прежней версии (чанки с индексами, которых
+        в новой версии нет). Затрагивается только пара (user_id, filename): чужие документы
+        и другие файлы пользователя остаются. Пустой список чанков ничего не заменяет
+        и возвращает 0.
         """
         if not chunks:
             return 0
@@ -131,18 +183,23 @@ class VectorStore:
             metadatas.append(meta)
 
         ids = [f"{user_id}_{filename}_{meta['chunk_index']}" for meta in metadatas]
-        self._collection.upsert(ids=ids, documents=documents, metadatas=metadatas)
+        embeddings = self._embedding_fn(documents)
 
-        stale_ids = set(self._document_ids(user_id, filename)) - set(ids)
-        if stale_ids:
-            self._collection.delete(ids=sorted(stale_ids))
+        with self._write_lock:
+            self._collection.upsert(
+                ids=ids, documents=documents, embeddings=embeddings, metadatas=metadatas
+            )
+            stale_ids = set(self._document_ids(user_id, filename)) - set(ids)
+            if stale_ids:
+                self._collection.delete(ids=sorted(stale_ids))
         return len(documents)
 
     def delete_document(self, user_id: int, filename: str) -> int:
         """Удалить все чанки документа пользователя; вернуть число удалённых."""
-        ids = self._document_ids(user_id, filename)
-        if ids:
-            self._collection.delete(ids=ids)
+        with self._write_lock:
+            ids = self._document_ids(user_id, filename)
+            if ids:
+                self._collection.delete(ids=ids)
         return len(ids)
 
     def _document_ids(self, user_id: int, filename: str) -> list[str]:
@@ -157,8 +214,13 @@ class VectorStore:
         user_id: int,
         query: str,
         top_k: int = TOP_K_CHUNKS,
+        max_distance: float | None = None,
     ) -> list[dict[str, Any]]:
-        """Найти top_k релевантных фрагментов с метаданными и distance."""
+        """Найти до top_k ближайших фрагментов пользователя с метаданными и distance.
+
+        max_distance — порог релевантности: более далёкие фрагменты отбрасываются, и
+        результат может быть пустым. None — без порога (просто ближайшие соседи).
+        """
         if not self.has_documents(user_id):
             return []
 
@@ -176,6 +238,8 @@ class VectorStore:
         items: list[dict[str, Any]] = []
         for doc, meta, dist in zip(documents, metadatas, distances):
             if not doc:
+                continue
+            if max_distance is not None and (dist is None or dist > max_distance):
                 continue
             page = meta.get("page_number")
             items.append(
